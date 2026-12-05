@@ -118,6 +118,16 @@ class EmptyAnswer(WorkError):
 class JsonModeRefused(Exception):
     """The server or the model does not take response_format: asked again without it."""
 
+    def __init__(self, per_model: bool = False) -> None:
+        super().__init__("response_format refused")
+        self.per_model = per_model  # only this model refuses it (the server takes it for others)
+
+
+# vLLM takes one structured-output constraint per request: a model name that already carries one (dwyt-airouter
+# foreign_scripts: block = a regex on every request, decision 19.44) refuses response_format, the other names
+# behind the same LiteLLM address take it
+ONE_CONSTRAINT = re.compile(r"one kind of structured outputs? constraint", re.IGNORECASE)
+
 
 NO_JSON_MODE: set = set()  # chat URLs (or URL + model) that refused response_format in this run
 
@@ -158,8 +168,8 @@ class Llm:
         while True:
             try:
                 return self._complete(model, messages, temperature, on_text, json_mode)
-            except JsonModeRefused:
-                NO_JSON_MODE.add(self.url)
+            except JsonModeRefused as refused:
+                NO_JSON_MODE.add((self.url, model) if refused.per_model else self.url)
                 json_mode = False
                 continue
             except EmptyAnswer:
@@ -197,9 +207,12 @@ class Llm:
                     raise RateLimited(_retry_after(resp))
                 if resp.status_code >= 400:
                     resp.read()
-                    if json_mode and resp.status_code in (400, 404, 415, 422) and re.search(
-                            r"response_format|json_object|json mode|json_schema|grammar", _error(resp), re.I):
-                        raise JsonModeRefused()
+                    if json_mode and resp.status_code in (400, 404, 415, 422):
+                        error = _error(resp)
+                        if ONE_CONSTRAINT.search(error):
+                            raise JsonModeRefused(per_model=True)
+                        if re.search(r"response_format|json_object|json mode|json_schema|grammar", error, re.I):
+                            raise JsonModeRefused()
                     self._refused(resp, model)
                 if "text/event-stream" not in resp.headers.get("content-type", ""):
                     resp.read()

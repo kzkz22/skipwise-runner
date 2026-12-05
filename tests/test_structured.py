@@ -5,7 +5,7 @@ import json
 import pytest
 
 from dwyt_runner import structured
-from dwyt_runner.llm import Answer
+from dwyt_runner.llm import Answer, Llm
 from test_meetings import MEETING
 from test_runner import _run_once
 
@@ -49,6 +49,18 @@ def test_the_request_asks_for_json_and_falls_back_when_refused(cfg, central, llm
     _run_once(cfg, central)
     assert central.results[62]["entries"] and central.results[63]["entries"]
     assert [("response_format" in c) for c in llm.calls] == [True, False, False]
+
+
+def test_a_model_with_its_own_constraint_is_asked_without_json_mode_others_keep_it(cfg, llm):
+    # dwyt-airouter foreign_scripts: block puts a regex on every request of that name; vLLM then refuses
+    # response_format for it, while the other names behind the same LiteLLM address still take it (19.44)
+    llm.constrained = {"qwen4"}
+    msgs = [{"role": "user", "content": "x"}]
+    Llm(cfg.llm_url, "k").complete("qwen4", msgs, json_mode=True)
+    assert [("response_format" in c) for c in llm.calls] == [True, False]
+    Llm(cfg.llm_url, "k").complete("qwen4", msgs, json_mode=True)   # remembered for this model
+    Llm(cfg.llm_url, "k").complete("osszefoglalo", msgs, json_mode=True)   # but not for the others
+    assert [(c["model"], "response_format" in c) for c in llm.calls[2:]] == [("qwen4", False), ("osszefoglalo", True)]
 
 
 def test_an_unreadable_answer_is_tried_again_then_handed_back(cfg, central, llm):

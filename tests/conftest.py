@@ -310,6 +310,10 @@ class FakeLlm:
                 return JSONResponse({"error": {"message": fake.message}}, status_code=fake.status)
             if body.get("response_format") and fake.no_json_mode:  # an older server (19.35)
                 return JSONResponse({"error": {"message": "Unsupported parameter: response_format"}}, status_code=400)
+            if body.get("response_format") and body.get("model") in fake.constrained:  # vLLM name with a regex (19.44)
+                return JSONResponse({"error": {"message": "litellm.BadRequestError: OpenAIException - You can only use "
+                                               "one kind of structured outputs constraint but multiple are specified.",
+                                               "type": "BadRequestError", "code": "400"}}, status_code=400)
             result = answer_for(body)
             if not (body.get("stream") and fake.stream):
                 return result
@@ -421,6 +425,7 @@ class FakeLlm:
         self.category_answers: list[str] = []
         self.vision_calls: list[dict] = []
         self.no_json_mode = False
+        self.constrained: set[str] = set()  # model names that refuse response_format (one constraint already)
         self.vision_answers: list[str] = []
         self.minutes_answers: list[str] = []
         self.knowledge_answers: list[str] = []
